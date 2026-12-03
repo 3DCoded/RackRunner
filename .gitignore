@@ -1,0 +1,7 @@
+.DS_Store
+.vscode
+*.code-workspace
+put.sh
+.local
+*.pyc
+__pycache__/
