@@ -83,6 +83,7 @@ EDITABLE_PARAMS = [
     "drop_release_speed",
     "nozzle_load_speed",
     "pre_unload_macro",
+    "residual_filament",
     "nozzle_unload_speed",
     "nozzle_unload_dist",
     "extruder_sensor_to_nozzle",
@@ -135,6 +136,8 @@ class RackRunnerParamsHelper:
 
         self.nozzle_load_speed = config.getfloat("nozzle_load_speed", 30)  # mm/s
         self.pre_unload_macro = config.get("pre_unload_macro", None)
+        self.residual_filament = config.getfloat("residual_filament", 0)  # mm
+        
         self.nozzle_unload_speed = config.getfloat("nozzle_unload_speed", 30)  # mm/s
         self.nozzle_unload_dist = config.getfloat(
             "nozzle_unload_dist", 30, minval=0
@@ -1323,7 +1326,7 @@ class RackRunner:
             )
             return True
         self._g1(
-            e=self.last_nozzle_dist, f=self.params.nozzle_load_speed, relative_e=True
+            e=self.last_nozzle_dist - self.params.residual_filament, f=self.params.nozzle_load_speed, relative_e=True
         )
         logger.info(f"Filament moved to nozzle for tool {self.selected_tool}.")
         self.set_last_nozzle_dist(0)
