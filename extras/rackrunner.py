@@ -332,11 +332,12 @@ class RackRunnerSensorsHelper:
         )
 
     def _get_distance_past(self, speed, is_load, et):
+        is_load = bool(is_load)
         edelta, tdelta = self._get_last_trigger_delta(is_load, et)
         # Check the sensor is actually triggered in the expected state, otherwise distance is misleading
-        if not self.query_sensor("extruder", dwell=False):
+        if bool(self.query_sensor("extruder", dwell=False)) != is_load:
             edelta = None
-        if not self.query_sensor("toolhead", dwell=False):
+        if bool(self.query_sensor("toolhead", dwell=False)) != is_load:
             tdelta = None
         return (
             edelta * speed if edelta is not None else None,
