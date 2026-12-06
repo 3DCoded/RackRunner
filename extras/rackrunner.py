@@ -141,7 +141,7 @@ class RackRunnerParamsHelper:
 
         self.nozzle_unload_speed = config.getfloat("nozzle_unload_speed", 30)  # mm/s
         self.nozzle_unload_dist = config.getfloat(
-            "nozzle_unload_dist", 30, minval=0
+            "nozzle_unload_dist", 0, minval=0
         )  # mm
 
         self.extruder_sensor_to_nozzle = config.getfloat(
