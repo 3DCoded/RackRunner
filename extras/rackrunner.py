@@ -102,6 +102,7 @@ EDITABLE_PARAMS = [
     "dock_y",
     "dock_x_move",
     "spoolman_id",
+    "skip_safe_y_between_rack_dock",
 ]
 
 
@@ -137,7 +138,7 @@ class RackRunnerParamsHelper:
         self.nozzle_load_speed = config.getfloat("nozzle_load_speed", 30)  # mm/s
         self.pre_unload_macro = config.get("pre_unload_macro", None)
         self.residual_filament = config.getfloat("residual_filament", 0)  # mm
-        
+
         self.nozzle_unload_speed = config.getfloat("nozzle_unload_speed", 30)  # mm/s
         self.nozzle_unload_dist = config.getfloat(
             "nozzle_unload_dist", 30, minval=0
@@ -199,6 +200,9 @@ class RackRunnerParamsHelper:
             self.spoolman_id = config.getint(
                 "spoolman_id", None
             )  # Optional spoolman ID for this tool
+            self.skip_safe_y_between_rack_dock = config.getboolean(
+                "skip_safe_y_between_rack_dock", False
+            )  # Skip the Y-safe move between rack and dock
 
     def get_load_distance_to_nozzle(self):
         if self.load_params[0] == "extruder":
@@ -263,6 +267,7 @@ class RackRunnerParamsHelper:
             "dock_y": getattr(self, "dock_y", None),
             "dock_x_move": getattr(self, "dock_x_move", None),
             "spoolman_id": getattr(self, "spoolman_id", None),
+            "skip_safe_y_between_rack_dock": getattr(self, "skip_safe_y_between_rack_dock", False),
         }
 
 
@@ -370,7 +375,11 @@ class RackRunnerSensorsHelper:
                     logger.debug(
                         f"Interpolating extruder distance from toolhead distance: {tdist} - {self.extruder_to_toolhead_dist} = {tdist - self.extruder_to_toolhead_dist}"
                     )
-                    edist = tdist - self.extruder_to_toolhead_dist
+                    if tdist > self.extruder_to_toolhead_dist * 1.5:
+                        # That's impossible, treat it as right at the extruder sensor
+                        edist = 0.0
+                    else:
+                        edist = tdist - self.extruder_to_toolhead_dist
         return edist, tdist
 
     def dwell_sensor_delay(self):
@@ -478,7 +487,7 @@ class RackRunnerStatsHelper:
         if not isinstance(history, list):
             return
         self.history.clear()
-        for entry in history[-self.window:]:
+        for entry in history[-self.window :]:
             if not isinstance(entry, dict):
                 continue
             try:
@@ -965,7 +974,9 @@ class RackRunner:
         remaining_rack_distance = rack_distance
 
         if target_sensor is not None:
-            sensor_state = self.sensors.query_sensor(target_sensor, dwell=False, desired=not is_load)
+            sensor_state = self.sensors.query_sensor(
+                target_sensor, dwell=False, desired=not is_load
+            )
             if sensor_state is None:
                 logger.error(
                     "Cannot move filament to target distance: "
@@ -1326,7 +1337,9 @@ class RackRunner:
             )
             return True
         self._g1(
-            e=self.last_nozzle_dist - self.params.residual_filament, f=self.params.nozzle_load_speed, relative_e=True
+            e=self.last_nozzle_dist - self.params.residual_filament,
+            f=self.params.nozzle_load_speed,
+            relative_e=True,
         )
         logger.info(f"Filament moved to nozzle for tool {self.selected_tool}.")
         self.set_last_nozzle_dist(0)
@@ -1433,26 +1446,38 @@ class RackRunner:
         if not self._unload_from_nozzle() or not self._deselect():
             raise self.gcode.error("Failed to deselect tool.")
 
-    cmd_STATUS_help = "Get the current status of RackRunner. Usage: RR_STATUS [PARAMS=1] [STATS=1]"
+    cmd_STATUS_help = "Get the current status of RackRunner. Usage: RR_STATUS [PARAMS=1] [STATS=1] [TOOL=<n>]"
 
     def cmd_STATUS(self, gcmd):
         do_params = gcmd.get_int("PARAMS", 0, minval=0, maxval=1)
         do_stats = gcmd.get_int("STATS", 0, minval=0, maxval=1)
+        tool = gcmd.get_int("TOOL", None, minval=-1, maxval=len(self.tools) - 1)
         msg = "=== [RackRunner Status] ===\n"
         msg += f"Selected Tool: {self.selected_tool if self.selected_tool is not None else 'X'}\n"
         msg += f"Is Loaded: {'Yes' if self.is_extruder_loaded else 'No'}\n"
         if self.last_nozzle_dist is not None:
             msg += f"Last Nozzle Distance: {self.last_nozzle_dist:.2f}mm\n"
         if do_params:
-            msg += "Parameters:\n"
-            for key, value in self.params.to_dict().items():
+            if tool is not None:
+                params = (
+                    self.tools[tool].params if tool != -1 else self.params
+                ).to_dict()
+                scope = f"T{tool}" if tool != -1 else "global"
+            elif self.selected_tool is not None:
+                params = self.tools[self.selected_tool].params.to_dict()
+                scope = f"T{self.selected_tool}"
+            else:
+                params = self.params.to_dict()
+                scope = "global"
+            msg += f"Parameters ({scope}):\n"
+            for key, value in params.items():
                 msg += f"  {key}: {value}\n"
         if do_stats:
             stats = self.stats_helper.to_dict(history=False)
             msg += "Swap Stats:\n"
             msg += f"  Total Swaps: {stats['total_swaps']}\n"
             msg += f"  Successful Streak: {stats['successful_streak']}\n"
-            avg = stats['averages']
+            avg = stats["averages"]
             msg += f"  Avg Pre-unload: {avg['pre_unload']:.2f}s\n"
             msg += f"  Avg Unload: {avg['unload']:.2f}s\n"
             msg += f"  Avg Load: {avg['load']:.2f}s\n"
