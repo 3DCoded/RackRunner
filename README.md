@@ -6,6 +6,8 @@ RackRunner is an entirely mechanical filament changer / tool changer hybrid desi
 
 [![Discord Shield](https://discord.com/api/guilds/1307104511663411210/widget.png?style=banner2&)](https://discord.gg/ekqxDhdGCg)
 
+<div style="padding-bottom: 56.25%; position: relative;"><iframe width="100%" height="100%" src="https://www.youtube.com/embed/ANuIQvOej6g" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" title="Media Embed" style="position: absolute; top: 0px; left: 0px; width: 100%; height: 100%; border: 0px;"></iframe></div>
+
 ## Why RackRunner?
 
 Practically every MMU up to this point has used motors to drive filament. This adds a minimum complexity and cost to any MMU design. The goal of RackRunner is to swap filaments with no electronics, making an incredibly simple and easy-to-build system, costing around \$20-\$30 in parts.
