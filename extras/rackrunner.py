@@ -984,12 +984,18 @@ class RackRunner:
                 )
                 return False
             if sensor_state == is_load:
-                logger.error(
-                    "Cannot move to target distance: sensor "
-                    f"'{target_sensor}' is already in its target state before "
-                    "rack movement."
+                # Sensor already triggered on load: do extruder-only move, no rack needed
+                logger.debug(
+                    f"Sensor '{target_sensor}' already triggered; moving extruder "
+                    f"only to reach target distance {target_distance:.2f} mm."
                 )
-                return False
+                self._g1(
+                    e=target_distance * edir,
+                    f=self.params.rack_speed,
+                    relative_e=True,
+                )
+                self.toolhead.wait_moves()
+                return True
 
         buffer = (
             self.params.rack_load_buffer_x
@@ -1067,7 +1073,7 @@ class RackRunner:
                         logger.debug(
                             "Rack target reached; skipping remaining rack movement."
                         )
-                        break
+                        return True
                     required_rack_distance = self.params.extruder_to_rack(
                         remaining_to_target
                     )
