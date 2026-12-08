@@ -267,7 +267,9 @@ class RackRunnerParamsHelper:
             "dock_y": getattr(self, "dock_y", None),
             "dock_x_move": getattr(self, "dock_x_move", None),
             "spoolman_id": getattr(self, "spoolman_id", None),
-            "skip_safe_y_between_rack_dock": getattr(self, "skip_safe_y_between_rack_dock", False),
+            "skip_safe_y_between_rack_dock": getattr(
+                self, "skip_safe_y_between_rack_dock", False
+            ),
         }
 
 
@@ -363,22 +365,22 @@ class RackRunnerSensorsHelper:
                 and not self.toolhead_sensor.runout_helper.filament_present
             ):
                 if is_load and edist is not None:
-                    logger.debug(
-                        f"Interpolating toolhead distance from extruder distance: {edist} - {self.extruder_to_toolhead_dist} = {edist - self.extruder_to_toolhead_dist}"
-                    )
                     if edist > self.extruder_to_toolhead_dist * 1.5:
                         # That's impossible, treat it as right at the toolhead sensor
                         tdist = 0.0
                     else:
+                        logger.debug(
+                            f"Interpolating toolhead distance from extruder distance: {edist} - {self.extruder_to_toolhead_dist} = {edist - self.extruder_to_toolhead_dist}"
+                        )
                         tdist = edist - self.extruder_to_toolhead_dist
                 elif tdist is not None:
-                    logger.debug(
-                        f"Interpolating extruder distance from toolhead distance: {tdist} - {self.extruder_to_toolhead_dist} = {tdist - self.extruder_to_toolhead_dist}"
-                    )
                     if tdist > self.extruder_to_toolhead_dist * 1.5:
                         # That's impossible, treat it as right at the extruder sensor
                         edist = 0.0
                     else:
+                        logger.debug(
+                            f"Interpolating extruder distance from toolhead distance: {tdist} - {self.extruder_to_toolhead_dist} = {tdist - self.extruder_to_toolhead_dist}"
+                        )
                         edist = tdist - self.extruder_to_toolhead_dist
         return edist, tdist
 
