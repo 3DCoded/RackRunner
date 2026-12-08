@@ -406,6 +406,11 @@ class RackRunnerSensorsHelper:
             return self.toolhead_sensor is not None
 
     def query_sensor(self, name, dwell=True, desired=None):
+        # Shortcut: If already in the desired state, return immediately without dwell
+        if desired is not None:
+            current_state = self.query_sensor(name, dwell=False)
+            if bool(current_state) == bool(desired):
+                return current_state
         if dwell:
             self.dwell_sensor_delay()
         if name == "extruder":
@@ -835,8 +840,7 @@ class RackRunner:
     def _get_rack_target_progress(self, fsensor_name, is_load, et=None):
         if et is None:
             et = self.reactor.monotonic()
-        self.sensors.dwell_sensor_delay()
-        sensor_state = self.sensors.query_sensor(fsensor_name, dwell=False)
+        sensor_state = self.sensors.query_sensor(fsensor_name, desired=is_load)
         if sensor_state is None or sensor_state != is_load:
             return sensor_state, None
         distance = self.sensors.get_distance_past(
@@ -847,68 +851,6 @@ class RackRunner:
             et=et,
         )
         return sensor_state, distance
-
-    def _move_fsensor_to_dist(self, is_load, fsensor_name, target, tool):
-        # Get the distance the filament has traveled past the sensor
-        et = self.reactor.monotonic()
-        distance = self.sensors.get_distance_past(
-            fsensor_name,
-            self.params.rack_to_extruder(self.params.rack_speed),
-            is_load,
-            et=et,
-        )
-        if distance is None:
-            distance = 0.0  # If sensor was already triggered, assume it's at the sensor
-        logger.debug(
-            f"Filament distance past sensor '{fsensor_name}': {distance:.2f} mm. Target distance: {target:.2f} mm."
-        )
-
-        if self.sensors.query_sensor(fsensor_name) is None:
-            logger.error(
-                f"Cannot move filament to target distance: sensor '{fsensor_name}' is unavailable."
-            )
-            return False
-
-        # Filament traveled distance mm past the sensor, want to move
-        # it to target mm past the sensor, so we need to move it by
-        # (target - distance) mm.
-        if distance >= target:
-            # Good, it's fine if it moved extra
-            logger.debug(f"Filament moved to target distance: {target} mm")
-            self._update_nozzle_dist_from_sensors(is_load, fsensor_name, et)
-            return True
-        else:
-            # Need to move filament extra
-            distance_delta = target - distance
-            logger.debug(
-                f"Filament needs to move extra {distance_delta:.2f} mm to reach target distance: {target:.2f} mm."
-            )
-            # Edge case: If loading and toolhead sensor defined and present, we can just move the extruder, no need to rack load.
-            if (
-                is_load
-                and self.sensors.has_sensor("toolhead")
-                and self.sensors.query_sensor("toolhead")
-            ):
-                logger.debug(
-                    f"Toolhead sensor is present, moving extruder by {distance_delta:.2f} mm to reach target distance: {target:.2f} mm."
-                )
-                self._g1(e=distance_delta, f=self.params.rack_speed, relative_e=True)
-            else:
-                # Move the toolhead along the rack to move the filament by distance_delta mm.
-                self._rack_move(tool, abs(distance_delta), is_load)
-
-            et = self.reactor.monotonic()
-            current_sensor_state = self.sensors.query_sensor(fsensor_name)
-            if current_sensor_state != (1 if is_load else 0):
-                # Something is wrong
-                logger.error(
-                    f"Filament sensor state {current_sensor_state} does not match expected state for {'load' if is_load else 'unload'}."
-                )
-                self._pause()
-                return False
-
-            self._update_nozzle_dist_from_sensors(is_load, fsensor_name, et)
-            return True
 
     def _rack_move(
         self,
@@ -975,6 +917,43 @@ class RackRunner:
         move_distances = get_move_distances(rack_distance)
         remaining_rack_distance = rack_distance
 
+        def extruder_only_to_target(remaining_dist, distance_past_sensor):
+            # Extruder-only shortcut only on load with configured toolhead sensor triggered
+            past_str = (
+                f"{distance_past_sensor:.2f} mm"
+                if distance_past_sensor is not None
+                else "unknown"
+            )
+            logger.debug(
+                f"Sensor '{target_sensor}' already triggered (distance past "
+                f"sensor: {past_str}); moving extruder only by "
+                f"{remaining_dist:.2f} mm to reach target distance "
+                f"{target_distance:.2f} mm."
+            )
+            if remaining_dist > 1e-9:
+                self._g1(
+                    e=remaining_dist * edir,
+                    f=self.params.rack_speed,
+                    relative_e=True,
+                )
+                self.toolhead.wait_moves()
+            # Safety check
+            state = self.sensors.query_sensor(target_sensor, desired=is_load)
+            if state is None:
+                logger.error(
+                    "Cannot move filament to target distance: "
+                    f"sensor '{target_sensor}' is unavailable."
+                )
+                return False
+            if bool(state) != bool(is_load):
+                logger.error(
+                    f"Filament sensor state {state} does not match expected "
+                    f"state for {'load' if is_load else 'unload'} after "
+                    "extruder-only move."
+                )
+                return False
+            return True
+
         if target_sensor is not None:
             sensor_state = self.sensors.query_sensor(
                 target_sensor, dwell=False, desired=not is_load
@@ -985,19 +964,13 @@ class RackRunner:
                     f"sensor '{target_sensor}' is unavailable."
                 )
                 return False
-            if sensor_state == is_load:
-                # Sensor already triggered on load: do extruder-only move, no rack needed
+            if sensor_state and is_load:
+                # Sensor already triggered on load: do extruder-only move, no rack needed.
+                if extruder_only_to_target(target_distance, None):
+                    return True
                 logger.debug(
-                    f"Sensor '{target_sensor}' already triggered; moving extruder "
-                    f"only to reach target distance {target_distance:.2f} mm."
+                    "Extruder-only move did not verify; falling back to rack move."
                 )
-                self._g1(
-                    e=target_distance * edir,
-                    f=self.params.rack_speed,
-                    relative_e=True,
-                )
-                self.toolhead.wait_moves()
-                return True
 
         buffer = (
             self.params.rack_load_buffer_x
@@ -1076,12 +1049,39 @@ class RackRunner:
                             "Rack target reached; skipping remaining rack movement."
                         )
                         return True
+                    if is_load and extruder_only_to_target(
+                        remaining_to_target, distance_past_sensor
+                    ):
+                        return True
+                    if is_load:
+                        logger.debug(
+                            "Extruder-only move did not verify; falling back "
+                            "to remaining rack movement."
+                        )
                     required_rack_distance = self.params.extruder_to_rack(
                         remaining_to_target
                     )
                     if required_rack_distance < remaining_rack_distance:
                         remaining_rack_distance = required_rack_distance
                         move_distances = get_move_distances(remaining_rack_distance)
+
+        if target_sensor is not None:
+            # Final safety check
+            state = self.sensors.query_sensor(target_sensor, desired=is_load)
+            if state is None:
+                logger.error(
+                    "Cannot move filament to target distance: "
+                    f"sensor '{target_sensor}' is unavailable."
+                )
+                return False
+            if bool(state) != bool(is_load):
+                logger.error(
+                    f"Cannot move filament to target distance: sensor "
+                    f"'{target_sensor}' is {'triggered' if state else 'not triggered'}, "
+                    f"expected {'triggered' if is_load else 'not triggered'} "
+                    f"for {'load' if is_load else 'unload'}. Target not reached."
+                )
+                return False
 
         return True
 
@@ -1148,9 +1148,7 @@ class RackRunner:
         self._ensure_safe_z()
 
         fsensor_name, dist_past = self.tools[target].params.load_params
-        sensor_to_check = (
-            "extruder" if self.sensors.has_sensor("extruder") else "toolhead"
-        )
+        sensor_to_check = fsensor_name
 
         logger.info(f"Selecting tool {target}")
         # Other tool selected, can't continue
@@ -1198,7 +1196,7 @@ class RackRunner:
             target_distance=dist_past,
         ):
             return
-        if not self.sensors.query_sensor(sensor_to_check):
+        if not self.sensors.query_sensor(sensor_to_check, desired=True):
             logger.debug(
                 f"Tool {target} selected but filament failed to load. Retrying..."
             )
@@ -1211,20 +1209,17 @@ class RackRunner:
                 target_distance=dist_past,
             ):
                 return
-            if not self.sensors.query_sensor(sensor_to_check):
+            if not self.sensors.query_sensor(sensor_to_check, desired=True):
                 logger.error(
                     f"Tool {target} selected but filament failed to load. Please check the filament path and try again."
                 )
                 self._pause()
                 return
 
-        if self._move_fsensor_to_dist(True, fsensor_name, dist_past, target):
-            if self.last_nozzle_dist is None:
-                self.set_last_nozzle_dist(
-                    self.tools[target].params.get_load_distance_to_nozzle()
-                )
-        else:
-            return
+        if self.last_nozzle_dist is None:
+            self.set_last_nozzle_dist(
+                self.tools[target].params.get_load_distance_to_nozzle()
+            )
 
         logger.info(f"Tool {target} selected and filament loaded.")
         self.set_is_extruder_loaded(True)
@@ -1240,9 +1235,7 @@ class RackRunner:
             return False
 
         fsensor_name, dist_past = self.tools[target].params.unload_params
-        sensor_to_check = (
-            "toolhead" if self.sensors.has_sensor("toolhead") else "extruder"
-        )
+        sensor_to_check = fsensor_name
 
         # Filament is loaded, unload it first
         if self.is_extruder_loaded:
@@ -1268,7 +1261,7 @@ class RackRunner:
                 target_distance=dist_past,
             ):
                 return False
-            if self.sensors.query_sensor(sensor_to_check):
+            if self.sensors.query_sensor(sensor_to_check, desired=False):
                 logger.error(
                     f"Tool {target} failed to unload. Please check the filament path and try again."
                 )
@@ -1278,14 +1271,25 @@ class RackRunner:
             logger.debug(f"Tool {target} unloaded.")
 
         logger.debug(
-            f"Tool {target} unloaded, moving filament to target distance {dist_past} mm past sensor {fsensor_name}."
+            f"Tool {target} unloaded to target distance {dist_past} mm past sensor {fsensor_name}."
         )
-        if self._move_fsensor_to_dist(False, fsensor_name, dist_past, target):
-            self.set_last_nozzle_dist(
-                self.tools[target].params.get_unload_distance_to_nozzle()
+
+        # More safety checks
+        unload_sensor_state = self.sensors.query_sensor(
+            fsensor_name, desired=False
+        )
+        if unload_sensor_state is None or unload_sensor_state:
+            logger.error(
+                f"Tool {target} failed to unload: sensor '{fsensor_name}' is "
+                f"{'unavailable' if unload_sensor_state is None else 'still triggered'}. "
+                "Refusing to drop off the gate. Please check the filament path and try again."
             )
-        else:
+            self._pause()
             return False
+
+        self.set_last_nozzle_dist(
+            self.tools[target].params.get_unload_distance_to_nozzle()
+        )
 
         self.set_is_extruder_loaded(False)
 
