@@ -15,9 +15,28 @@ import ast
 import json
 import logging
 import re
+import sys
 import time
 from collections import deque
 from pathlib import Path
+
+
+def get_call_stack_as_str(depth=3):
+    frame = sys._getframe(1)
+    result = []
+
+    for _ in range(depth):
+        if frame is None:
+            break
+
+        result.append(
+            f"{Path(frame.f_code.co_filename).name}:"
+            f"{frame.f_lineno} ({frame.f_code.co_name})"
+        )
+        frame = frame.f_back
+
+    return ", ".join(result)
+
 
 # MARK: Logging
 
@@ -110,6 +129,7 @@ class RackRunnerParamsHelper:
     def __init__(self, config):
         self.config = config
         self.log_level = config.getint("log_level", 0)
+        self.debug_stats = config.getboolean("debug_stats", False)
 
         self.extruder_sensor = config.get("extruder_sensor", None)
         self.toolhead_sensor = config.get("toolhead_sensor", None)
@@ -300,6 +320,9 @@ class RackRunnerSensorsHelper:
 
         self.printer.register_event_handler("klippy:ready", self._on_ready)
 
+    def set_stats_helper(self, stats_helper):
+        self.stats_helper = stats_helper
+
     def _on_ready(self):
         if self.extruder_sensor:
             self._fsensor_inject(self.params.extruder_sensor)
@@ -386,6 +409,7 @@ class RackRunnerSensorsHelper:
 
     def dwell_sensor_delay(self):
         self.toolhead.dwell(self.params.sensor_delay)  # Give sensor a bit of time
+        self.stats_helper.debug_stat(f"[sensor_delay] {get_call_stack_as_str()}", self.params.sensor_delay)
 
     def get_distance_past(self, fsensor_name, speed, is_load, dwell=True, et=None):
         if et is None:
@@ -432,6 +456,7 @@ class RackRunnerSensorsHelper:
             # Try twice more with 0.1s delay to filter out sensor noise
             for _ in range(2):
                 self.toolhead.dwell(0.1)
+                self.stats_helper.debug_stat(f"[sensor_retry] [{name}={res}, expected={desired}] {get_call_stack_as_str()}", 0.1)
                 res = self.query_sensor(name, dwell=False)
                 if bool(res) == bool(desired):
                     return res
@@ -466,7 +491,8 @@ class RackRunnerPersistenceHelper:
 
 
 class RackRunnerStatsHelper:
-    def __init__(self, persistence, window=10):
+    def __init__(self, params, persistence, window=10):
+        self.params = params
         self.persistence = persistence
         self.window = max(1, int(window))
         self.history = deque(maxlen=self.window)
@@ -479,6 +505,9 @@ class RackRunnerStatsHelper:
         self._unload_duration = 0.0
         self._load_start = None
         self._load_duration = 0.0
+
+        # Temporary swap debug stats
+        self._debug_stats = {}
 
         # Persistent streak tracking
         self.total_swaps = 0
@@ -557,6 +586,11 @@ class RackRunnerStatsHelper:
             self._load_duration = time.perf_counter() - self._load_start
             self._load_start = None
 
+    def debug_stat(self, key, value):
+        if not self.params.debug_stats:
+            return
+        self._debug_stats[key] = value
+
     def end_swap(self):
         if self._swap_start is None:
             return None
@@ -576,6 +610,9 @@ class RackRunnerStatsHelper:
         self.successful_streak += 1
         self._reset()
         self.save_stats()
+        if self._debug_stats:
+            for key, value in self._debug_stats.items():
+                logger.info(f"[DEBUG] {key}: {value}")
         self.display()
         return entry
 
@@ -687,7 +724,8 @@ class RackRunner:
         self.tools = {}
 
         self.persistence = RackRunnerPersistenceHelper(self.printer)
-        self.stats_helper = RackRunnerStatsHelper(self.persistence)
+        self.stats_helper = RackRunnerStatsHelper(self.params, self.persistence)
+        self.sensors.set_stats_helper(self.stats_helper)
         self._init_state()
 
         self.gcode.register_command(
@@ -1275,9 +1313,7 @@ class RackRunner:
         )
 
         # More safety checks
-        unload_sensor_state = self.sensors.query_sensor(
-            fsensor_name, desired=False
-        )
+        unload_sensor_state = self.sensors.query_sensor(fsensor_name, desired=False)
         if unload_sensor_state is None or unload_sensor_state:
             logger.error(
                 f"Tool {target} failed to unload: sensor '{fsensor_name}' is "
