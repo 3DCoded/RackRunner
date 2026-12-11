@@ -1233,6 +1233,7 @@ class RackRunner:
             target_sensor=fsensor_name,
             target_distance=dist_past,
         ):
+            self._pause()
             return
         if not self.sensors.query_sensor(sensor_to_check, desired=True):
             logger.debug(
@@ -1246,6 +1247,7 @@ class RackRunner:
                 target_sensor=fsensor_name,
                 target_distance=dist_past,
             ):
+                self._pause()
                 return
             if not self.sensors.query_sensor(sensor_to_check, desired=True):
                 logger.error(
