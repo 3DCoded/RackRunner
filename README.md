@@ -1,12 +1,12 @@
 # RackRunner
 
-### The MMU with no electronics.
+### The speedy MMU with no electronics.
 
 RackRunner is an entirely mechanical filament changer / tool changer hybrid design. It requires zero electronics and drives the filament entirely with gantry motions. The design is deliberately simple for ease of assembly and use. RackRunner is primarily designed for Voron printers but can be adapted to most DIY Klipper 3D printers.
 
 [![Discord Shield](https://discord.com/api/guilds/1307104511663411210/widget.png?style=banner2&)](https://discord.gg/ekqxDhdGCg)
 
-[![See it in action](https://img.youtube.com/vi/ANuIQvOej6g/0.jpg)](https://www.youtube.com/watch?v=ANuIQvOej6g)
+[![See it in action](https://img.youtube.com/vi/g8igi4VeuFw/0.jpg)](https://www.youtube.com/watch?v=g8igi4VeuFw)
 
 ## Why RackRunner?
 
