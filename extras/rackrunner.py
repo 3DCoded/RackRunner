@@ -603,6 +603,7 @@ class RackRunnerStatsHelper:
             "pre_unload": round(self._pre_unload_duration, 3),
             "unload": round(unload, 3),
             "load": round(self._load_duration, 3),
+            "swap": round(self._unload_duration + self._load_duration, 3),
             "total": round(total, 3),
         }
         self.history.append(entry)
@@ -629,16 +630,21 @@ class RackRunnerStatsHelper:
         self._unload_duration = 0.0
         self._load_start = None
         self._load_duration = 0.0
+        self._debug_stats = {}
 
     def get_averages(self):
         if not self.history:
-            return {"pre_unload": 0.0, "unload": 0.0, "load": 0.0, "total": 0.0}
+            return {"pre_unload": 0.0, "unload": 0.0, "load": 0.0, "swap": 0.0, "total": 0.0}
         count = len(self.history)
+        pre_unload_avg = sum(entry["pre_unload"] for entry in self.history) / count
+        unload_avg = sum(entry["unload"] for entry in self.history) / count
+        load_avg = sum(entry["load"] for entry in self.history) / count
         return {
-            "pre_unload": sum(entry["pre_unload"] for entry in self.history) / count,
-            "unload": sum(entry["unload"] for entry in self.history) / count,
-            "load": sum(entry["load"] for entry in self.history) / count,
-            "total": sum(entry["total"] for entry in self.history) / count,
+            "pre_unload": pre_unload_avg,
+            "unload": unload_avg,
+            "load": load_avg,
+            "swap": sum(entry.get("swap", unload_avg + load_avg) for entry in self.history) / count,
+            "total": sum(entry.get("total", pre_unload_avg + unload_avg + load_avg) for entry in self.history) / count,
         }
 
     def display(self):
@@ -648,14 +654,16 @@ class RackRunnerStatsHelper:
         averages = self.get_averages()
         msg = "=== [RackRunner Swap Stats] ===\n"
         msg += (
-            f"Latest swap: pre-unload {latest['pre_unload']:.2f}s, "
-            f"unload {latest['unload']:.2f}s, "
-            f"load {latest['load']:.2f}s, total {latest['total']:.2f}s\n"
-            f"Running average ({len(self.history)}/{self.window} swaps): "
-            f"pre-unload {averages['pre_unload']:.2f}s, "
-            f"unload {averages['unload']:.2f}s, "
-            f"load {averages['load']:.2f}s, "
-            f"total {averages['total']:.2f}s\n"
+            f"Latest swap:\nPre-unload: {latest['pre_unload']:.2f}s\n"
+            f"Unload: {latest['unload']:.2f}s\n "
+            f"Load: {latest['load']:.2f}s\nSwap: {latest['swap']:.2f}s\n"
+            f"Total (with cut): {latest['total']:.2f}s\n"
+            f"Running average ({len(self.history)}/{self.window} swaps):\n"
+            f"Pre-unload: {averages['pre_unload']:.2f}s\n"
+            f"Unload: {averages['unload']:.2f}s\n"
+            f"Load: {averages['load']:.2f}s\n"
+            f"Swap: {averages['swap']:.2f}s\n"
+            f"Total (with cut): {averages['total']:.2f}s\n"
             f"Total swaps: {self.total_swaps}, Latest successful streak: {self.successful_streak}\n"
         )
         msg += "===========================\n"
@@ -1531,6 +1539,7 @@ class RackRunner:
             msg += f"  Avg Pre-unload: {avg['pre_unload']:.2f}s\n"
             msg += f"  Avg Unload: {avg['unload']:.2f}s\n"
             msg += f"  Avg Load: {avg['load']:.2f}s\n"
+            msg += f"  Avg Swap: {avg['swap']:.2f}s\n"
             msg += f"  Avg Total: {avg['total']:.2f}s\n"
         msg += "==========================="
         gcmd.respond_info(msg)
