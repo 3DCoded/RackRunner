@@ -533,6 +533,7 @@ class RackRunnerStatsHelper:
                         "pre_unload": float(entry.get("pre_unload", 0.0)),
                         "unload": float(entry.get("unload", 0.0)),
                         "load": float(entry.get("load", 0.0)),
+                        "swap": float(entry.get("swap", 0.0)),
                         "total": float(entry.get("total", 0.0)),
                     }
                 )
@@ -603,7 +604,7 @@ class RackRunnerStatsHelper:
             "pre_unload": round(self._pre_unload_duration, 3),
             "unload": round(unload, 3),
             "load": round(self._load_duration, 3),
-            "swap": round(self._unload_duration + self._load_duration, 3),
+            "swap": round(unload + self._load_duration, 3),
             "total": round(total, 3),
         }
         self.history.append(entry)
@@ -1065,7 +1066,8 @@ class RackRunner:
             # measurement excludes stationary repositioning time.
             self.toolhead.wait_moves()
             et = self.reactor.monotonic()
-            self.gcode.run_script_from_command(f"RR_RACK_LEAVE T={tool}")
+            if not self.tools[tool].params.skip_safe_y_between_rack_dock:
+                self.gcode.run_script_from_command(f"RR_RACK_LEAVE T={tool}")
 
             if target_sensor is not None:
                 sensor_state, distance_past_sensor = self._get_rack_target_progress(
