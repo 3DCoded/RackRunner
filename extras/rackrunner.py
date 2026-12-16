@@ -1066,7 +1066,7 @@ class RackRunner:
             # measurement excludes stationary repositioning time.
             self.toolhead.wait_moves()
             et = self.reactor.monotonic()
-            if not self.tools[tool].params.skip_safe_y_between_rack_dock:
+            if not (not is_load and self.tools[tool].params.skip_safe_y_between_rack_dock):
                 self.gcode.run_script_from_command(f"RR_RACK_LEAVE T={tool}")
 
             if target_sensor is not None:
