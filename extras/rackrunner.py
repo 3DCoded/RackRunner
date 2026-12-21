@@ -1028,6 +1028,8 @@ class RackRunner:
         logger.debug(
             f"Rack move distances: {','.join(f'{d:.2f}' for d in move_distances)}, buffer: {buffer:.2f} mm, start_x: {start_x:.2f} mm."
         )
+        
+        skipped_leave = False
 
         while move_distances:
             move_distance = move_distances.pop(0)
@@ -1051,6 +1053,9 @@ class RackRunner:
                 f"Rack move: desired X: {desired_x:.2f} mm, extruder distance: {e_dist:.2f} mm."
             )
 
+            if skipped_leave:
+                self.gcode.run_script_from_command(f"RR_RACK_LEAVE T={tool}")
+                
             self.gcode.run_script_from_command(
                 f"RR_MOVE_TO_RACK_{'LOAD' if is_load else 'UNLOAD'} T={tool}"
             )
@@ -1067,6 +1072,7 @@ class RackRunner:
             self.toolhead.wait_moves()
             et = self.reactor.monotonic()
             if not (not is_load and self.tools[tool].params.skip_safe_y_between_rack_dock):
+                skipped_leave = True
                 self.gcode.run_script_from_command(f"RR_RACK_LEAVE T={tool}")
 
             if target_sensor is not None:
@@ -1557,6 +1563,7 @@ class RackRunner:
 
         if tool == -1:
             self.set_selected_tool(None)
+            self.set_is_extruder_loaded(False)
             logger.debug("Selected tool set to None via RR_SET_STATE.")
         elif tool is not None:
             self.set_selected_tool(tool)
